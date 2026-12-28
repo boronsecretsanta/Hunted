@@ -1,64 +1,14 @@
-<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Vogels uit het schilderij</title><style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#10131a;color:#fff;font:15px system-ui}#camera,#demo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#demo{display:none;object-fit:contain;background:#20252b}#stage{position:absolute;inset:0;overflow:hidden;pointer-events:none}.bird{position:absolute;object-fit:contain;transform-origin:50% 43%;filter:drop-shadow(0 5px 5px #0006);will-change:transform,opacity}.bird.fly{animation:flight 3.5s cubic-bezier(.2,.15,.3,1) both;animation-delay:var(--delay)}@keyframes flight{0%{transform:translate(0,0) scale(.8) rotate(0deg) rotateY(0deg);opacity:0}8%{opacity:1}24%{transform:translate(var(--x1),-20px) scale(1.1) rotate(-8deg) rotateY(20deg)}55%{transform:translate(var(--x2),var(--y2)) scale(2.1) rotate(8deg) rotateY(-20deg)}85%{opacity:1}100%{transform:translate(var(--x3),var(--y3)) scale(5.5) rotate(var(--r)) rotateY(35deg);opacity:0}}
-#frame{position:absolute;left:50%;top:48%;width:min(90vw,850px);aspect-ratio:2.9;transform:translate(-50%,-50%);border:2px dashed #ffd577;border-radius:6px;pointer-events:none;box-shadow:0 0 0 9999px #0002}#top{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:12px;right:12px;display:flex;gap:8px;align-items:center}#bottom{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 12px);left:12px;right:12px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.badge{flex:1;background:#131b2ad9;border:1px solid #ffffff44;padding:11px;border-radius:12px;backdrop-filter:blur(6px);font-size:13px}button{border:0;background:#ffce6a;color:#1c1c1c;border-radius:11px;padding:12px 14px;font-weight:750}button.secondary{background:#f4f4f4e6}#info{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 76px);left:12px;right:12px;text-align:center;font-size:12px;text-shadow:0 2px 3px #000;background:#10131a9c;padding:8px;border-radius:10px}
-</style></head><body><video id="camera" autoplay muted playsinline></video><img id="demo" src="schilderij.jpg" alt="Schilderij"><div id="frame"></div><div id="stage"></div><div id="top"><div class="badge" id="status">Richt de camera op het schilderij. Herkenning wordt geladen...</div><button id="play">Test animatie</button></div><div id="info">V3: automatische beeldherkenning met OpenCV. Houd de camera enkele seconden stil op het schilderij.</div><div id="bottom"><button class="secondary" id="mode">Demomodus</button><button class="secondary" id="again">Opnieuw</button></div><script>
-const camera=document.querySelector('#camera'),demo=document.querySelector('#demo'),frame=document.querySelector('#frame'),stage=document.querySelector('#stage'),status=document.querySelector('#status');let isDemo=false;const n=12;
-function play(){stage.replaceChildren();const rect=frame.getBoundingClientRect();for(let i=0;i<n;i++){let bird=document.createElement('img');bird.className='bird';bird.src='vogels/vogel_'+String(i+1).padStart(2,'0')+'.png';const w=rect.width*.075;bird.style.width=w+'px';bird.style.height=rect.height*.82+'px';bird.style.left=(rect.left+rect.width*(.084+i*.075)-w/2)+'px';bird.style.top=(rect.top+rect.height*.14)+'px';bird.style.setProperty('--delay',(i*.22)+'s');bird.style.setProperty('--x1',((i%3-1)*18)+'px');bird.style.setProperty('--x2',((i%2?1:-1)*(40+i*7))+'px');bird.style.setProperty('--y2',(-60-i*8)+'px');bird.style.setProperty('--x3',((i%2?1:-1)*(120+i*20))+'px');bird.style.setProperty('--y3',(-210-i*18)+'px');bird.style.setProperty('--r',((i%2?1:-1)*18)+'deg');stage.appendChild(bird);requestAnimationFrame(()=>bird.classList.add('fly'))}status.textContent='De vogels vliegen uit het schilderij!'}
-document.querySelector('#play').addEventListener('click',play);document.querySelector('#again').addEventListener('click',()=>{stage.replaceChildren();status.textContent='Klaar voor een nieuwe vlucht.'});document.querySelector('#mode').addEventListener('click',()=>{isDemo=!isDemo;demo.style.display=isDemo?'block':'none';document.querySelector('#mode').textContent=isDemo?'Cameramodus':'Demomodus';stage.replaceChildren()});(async()=>{try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});camera.srcObject=s;await camera.play()}catch(e){isDemo=true;demo.style.display='block';document.querySelector('#mode').textContent='Cameramodus';status.textContent='Geen cameratoegang: demonstratiemodus actief.'}})();
-
-// Image recognition: ORB features in the painting compared with features in live camera frames.
-// This recognizes the artwork; the animation overlay itself is still screen-space, not world-tracked.
-let detectorReady=false, busy=false, goodFrames=0, lastTriggered=0, lastSeen=0;
-const scanCanvas=document.createElement('canvas');scanCanvas.width=480;scanCanvas.height=360;
-const scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true});
-let refDesc=null,refKeys=null,orb=null,matcher=null;
-async function initRecognition(){
-  try{
-    if(!window.cv)throw Error('OpenCV niet geladen');
-    if(cv instanceof Promise)window.cv=await cv;
-    else if(!cv.Mat)await new Promise((resolve,reject)=>{cv.onRuntimeInitialized=resolve;setTimeout(()=>reject(Error('OpenCV timeout')),15000)});
-    const img=new Image();img.src='schilderij.jpg';await img.decode();
-    const c=document.createElement('canvas');c.width=480;c.height=Math.round(img.height*480/img.width);
-    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    const rgba=cv.imread(c),gray=new cv.Mat();cv.cvtColor(rgba,gray,cv.COLOR_RGBA2GRAY);
-    orb=new cv.ORB(900);refKeys=new cv.KeyPointVector();refDesc=new cv.Mat();
-    orb.detectAndCompute(gray,new cv.Mat(),refKeys,refDesc);rgba.delete();gray.delete();
-    if(refDesc.rows<20)throw Error('Te weinig kenmerken in de foto');
-    matcher=new cv.BFMatcher(cv.NORM_HAMMING,false);detectorReady=true;
-    status.textContent='Herkenning actief. Richt de camera op het schilderij.';
-    setInterval(scan,850);
-  }catch(e){status.textContent='Automatische herkenning niet beschikbaar. Gebruik Test animatie.';console.error(e)}
-}
-function scan(){
- if(!detectorReady||busy||isDemo||camera.readyState<2)return;
- if(Date.now()-lastTriggered<10500)return;
- busy=true;
- let rgba,gray,kps,desc,knn,mask;
- try{
-  const vw=camera.videoWidth,vh=camera.videoHeight;
-  if(!vw||!vh)return;
-  const scale=480/vw;scanCanvas.height=Math.round(vh*scale);
-  scanCtx.drawImage(camera,0,0,480,scanCanvas.height);
-  rgba=cv.imread(scanCanvas);gray=new cv.Mat();cv.cvtColor(rgba,gray,cv.COLOR_RGBA2GRAY);
-  kps=new cv.KeyPointVector();desc=new cv.Mat();mask=new cv.Mat();orb.detectAndCompute(gray,mask,kps,desc);
-  let good=0;let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
-  if(desc.rows>15){
-   knn=new cv.DMatchVectorVector();matcher.knnMatch(refDesc,desc,knn,2);
-   for(let i=0;i<knn.size();i++){
-    const pair=knn.get(i);if(pair.size()>=2){const a=pair.get(0),b=pair.get(1);
-     if(a.distance<.72*b.distance){good++;const pt=kps.get(a.trainIdx).pt;minX=Math.min(minX,pt.x);maxX=Math.max(maxX,pt.x);minY=Math.min(minY,pt.y);maxY=Math.max(maxY,pt.y)}
-    }pair.delete();
-   }
-  }
-  const recognized=good>=22&&(maxX-minX)>110&&(maxY-minY)>45;
-  goodFrames=recognized?goodFrames+1:Math.max(0,goodFrames-1);
-  if(goodFrames>=2){goodFrames=0;lastTriggered=Date.now();status.textContent='Schilderij herkend!';play()}
-  else if(Date.now()-lastSeen>2500){status.textContent=recognized?'Bijna herkend, houd stil...':'Zoeken naar schilderij...';lastSeen=Date.now()}
- }catch(e){console.warn('Herkenningsframe:',e)}finally{
-  for(const obj of [rgba,gray,kps,desc,knn,mask])if(obj)try{obj.delete()}catch(e){}
-  busy=false;
- }
-}
-const cvScript=document.createElement('script');cvScript.src='https://docs.opencv.org/4.x/opencv.js';cvScript.async=true;
-cvScript.onload=initRecognition;cvScript.onerror=()=>{status.textContent='OpenCV kon niet laden. Gebruik Test animatie.'};document.body.appendChild(cvScript);
+<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Vogels AR - MindAR</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101720;color:white;font:15px system-ui}#ar{position:absolute;inset:0}#hud{position:fixed;z-index:20;top:calc(env(safe-area-inset-top) + 12px);left:12px;right:12px;background:#162336dc;padding:14px;border-radius:14px;display:flex;gap:12px;align-items:center}#status{flex:1}button{border:0;background:#ffce72;color:#181818;border-radius:10px;padding:12px;font-weight:bold}#bottom{position:fixed;z-index:20;bottom:calc(env(safe-area-inset-bottom) + 12px);left:12px;right:12px;text-align:center;background:#162336c9;padding:10px;border-radius:12px;font-size:13px}#start{font-size:16px}</style><script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","mindar-image-three":"./mindar-image-three.prod.js"}}</script></head><body><div id="ar"></div><div id="hud"><span id="status">Tik op Start AR en richt de camera op het schilderij.</span><button id="start">Start AR</button></div><div id="bottom">De vogels komen automatisch los zodra MindAR het schilderij herkent. Houd het volledig in beeld.</div><script type="module">
+import * as THREE from 'three';import {MindARThree} from 'mindar-image-three';
+const status=document.querySelector('#status'),startBtn=document.querySelector('#start');let started=false,playing=false,lastPlayed=0,seen=false;const W=1263,H=435,ratio=W/H;
+async function start(){if(started)return;startBtn.disabled=true;status.textContent='Camera en herkenning laden...';try{
+ const check=await fetch('./schilderij.mind',{cache:'no-store'});if(!check.ok)throw Error('schilderij.mind ontbreekt. Volg LEESMIJ.');
+ const mindar=new MindARThree({container:document.querySelector('#ar'),imageTargetSrc:'./schilderij.mind',maxTrack:1,uiLoading:'yes',uiScanning:'no',uiError:'yes',filterMinCF:.001,filterBeta:10});
+ const {renderer,scene,camera}=mindar;const anchor=mindar.addAnchor(0);const sprites=[];const loader=new THREE.TextureLoader();
+ for(let i=0;i<12;i++){const tx=await loader.loadAsync('./vogels/vogel_'+String(i+1).padStart(2,'0')+'.png');tx.colorSpace=THREE.SRGBColorSpace;const mat=new THREE.MeshBasicMaterial({map:tx,transparent:true,depthWrite:false,side:THREE.DoubleSide});const geo=new THREE.PlaneGeometry(.078,.23);const mesh=new THREE.Mesh(geo,mat);mesh.position.set(-.43+i*.078,0,.012);mesh.visible=false;anchor.group.add(mesh);sprites.push(mesh)}
+ function reset(){sprites.forEach((s,i)=>{s.visible=false;s.position.set(-.43+i*.078,0,.012);s.scale.setScalar(1);s.rotation.set(0,0,0);s.material.opacity=1})}
+ anchor.onTargetFound=()=>{seen=true;status.textContent='Schilderij herkend!';if(!playing&&Date.now()-lastPlayed>9500){playing=true;lastPlayed=Date.now();const t0=performance.now();function animate(){if(!playing)return;const sec=(performance.now()-t0)/1000;let active=false;sprites.forEach((s,i)=>{const t=sec-i*.22;if(t<0){s.visible=false;active=true;return}if(t>3.2){s.visible=false;return}active=true;s.visible=true;const q=t/3.2;s.position.set(-.43+i*.078+Math.sin(q*6+i)*q*.28,q*.28,q*1.7+.02);s.scale.setScalar(1+q*2.5);s.rotation.z=Math.sin(t*14+i)*.22;s.rotation.y=Math.sin(t*9+i)*.38;s.material.opacity=Math.min(1,(1-q)*4);});if(active)requestAnimationFrame(animate);else{playing=false;reset();status.textContent='Vlucht voltooid. Richt de camera opnieuw op het schilderij.'}}animate()}}
+ anchor.onTargetLost=()=>{seen=false;status.textContent='Schilderij uit beeld. Richt de camera opnieuw.'};await mindar.start();started=true;startBtn.style.display='none';status.textContent='Zoeken naar schilderij...';renderer.setAnimationLoop(()=>renderer.render(scene,camera));
+ }catch(e){console.error(e);status.textContent='Fout: '+e.message;startBtn.disabled=false;startBtn.textContent='Opnieuw'}}
+startBtn.addEventListener('click',start);
 </script></body></html>
